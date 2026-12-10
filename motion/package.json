@@ -1,0 +1,15 @@
+{
+  "name": "ali-motion",
+  "version": "1.0.0",
+  "private": true,
+  "description": "قالب موشن‌گرافیک کدمحور با Canvas + ffmpeg (راست‌چین / فارسی)",
+  "main": "src/render.js",
+  "scripts": {
+    "make": "node src/render.js out/sample.mp4",
+    "still": "node src/stills.js"
+  },
+  "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@napi-rs/canvas": "^0.1.44"
+  }
+}
