@@ -28,6 +28,11 @@ static inline float smin(float a, float b, float k) {
 }
 static inline v3 mix3(v3 a, v3 b, float t) { return V(mixf(a.x,b.x,t), mixf(a.y,b.y,t), mixf(a.z,b.z,t)); }
 
+// ------------------------------------------------------------------ easing
+static inline float easeInOutCubic(float x) { return x < 0.5f ? 4*x*x*x : 1 - powf(-2*x + 2, 3) / 2; }
+static inline float easeOutCubic(float x) { return 1 - powf(1 - x, 3); }
+static inline float easeOutBackCS(float x) { const float c1=1.15f, c3=c1+1; return 1 + c3*powf(x-1,3) + c1*powf(x-1,2); }
+
 // ------------------------------------------------------------------ rng
 static inline float hashf(uint32_t x) {
     x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16;
@@ -76,38 +81,48 @@ static inline Mat matOf(int id) {
 // hero مونوگرام + زمین براق + اجسام مداری
 float scene(v3 p, float t, int *mat) {
     int m = M_FLOOR;
-    float d = p.y + 1.15f;              // ground plane
+    float d = p.y + 1.15f;                    // ground plane
+    float dHero = 1e9f;
+    int mHero = M_WHITE;
 
-    // هالهٔ حلقهٔ طلایی
-    v3 q = rotZ(rotY(p, t * 0.55f), 0.50f + 0.10f * sinf(t * 0.6f));
+    // ورود: کل هیرو از مقیاس کوچک بزرگ می‌شود (ایزینگ طراحی‌شده)
+    float enter = easeOutBackCS(sat((t - 0.18f) / 1.25f));
+    float scl = 0.55f + 0.45f * enter;
+    if (enter <= 0.0001f) scl = 0.001f;
+
+    v3 hp = mul(p, 1.0f / scl);
+    hp.y -= (1.0f - enter) * 1.6f;            // از بالا می‌آید پایین
+
+    // حلقهٔ طلایی
+    v3 q = rotZ(rotY(hp, t * 0.55f), 0.50f + 0.10f * sinf(t * 0.6f));
     float ring = sdTorus(q, 1.02f, 0.082f);
-    if (ring < d) { d = ring; m = M_GOLD; }
+    dHero = ring; mHero = M_GOLD;
 
-    // گوی مرکزی (کروم فیروزه‌ای)
-    float sph = sdSphere(p, V(0, 0.03f * sinf(t * 1.3f), 0), 0.52f + 0.012f * sinf(t*2.0f));
-    if (sph < d) { d = sph; m = M_TEAL; }
-    else { // اتصال نرم بین حلقه و گوی برای پیوستگی فرم
-        float k = 0.16f;
-        float uni = smin(ring, sph, k);
-        if (uni < d) {
-            d = uni;
-            m = (ring < sph) ? M_GOLD : M_TEAL;
-        }
+    // گوی مرکزی کروم فیروزه‌ای
+    float sph = sdSphere(hp, V(0, 0.03f * sinf(t * 1.3f), 0), 0.52f + 0.012f * sinf(t * 2.0f));
+    if (sph < dHero) { dHero = sph; mHero = M_TEAL; }
+    else {
+        float uni = smin(dHero, sph, 0.16f);
+        if (uni < dHero) { dHero = uni; mHero = (ring < sph) ? M_GOLD : M_TEAL; }
     }
 
     // گوی سفید مداری
     float a1 = t * 0.85f + 1.1f;
     v3 orb = V(cosf(a1) * 1.52f, 0.30f + 0.16f * sinf(t * 0.9f), sinf(a1) * 1.52f);
-    float so = sdSphere(p, orb, 0.145f);
-    if (so < d) { d = so; m = M_WHITE; }
+    float so = sdSphere(hp, orb, 0.145f);
+    if (so < dHero) { dHero = so; mHero = M_WHITE; }
 
-    // مکعب گِرد طلایی مداری (مخالف جهت)
+    // مکعب گِرد طلایی مداری
     float a2 = -t * 0.55f + 2.6f;
-    v3 cp = sub(p, V(cosf(a2) * 1.78f, 0.42f + 0.1f * sinf(t*0.7f+1.0f), sinf(a2) * 1.78f));
+    v3 cp = sub(hp, V(cosf(a2) * 1.78f, 0.42f + 0.10f * sinf(t * 0.7f + 1.0f), sinf(a2) * 1.78f));
     cp = rotX(rotY(cp, t * 0.9f), 0.6f);
     float cb = sdRoundBox(cp, V(0.175f, 0.175f, 0.175f), 0.06f);
-    if (cb < d) { d = cb; m = M_GOLD; }
+    if (cb < dHero) { dHero = cb; mHero = M_GOLD; }
 
+    // تبدیل SDF مقیاس‌شده به فضای جهانی
+    dHero *= scl;
+
+    if (dHero < d) { d = dHero; m = mHero; }
     if (mat) *mat = m;
     return d;
 }
@@ -249,17 +264,32 @@ static Hit trace(v3 ro, v3 rd, float t) { return trace2(ro, rd, t, 1); }
 // ------------------------------------------------------------------ camera
 typedef struct { v3 eye, fwd, right, up; float focus; } Cam;
 
+static float g_dur = 6.0f;   // طول کلیپ (برای ایزینگ "طراحی‌شده")
+
 static Cam camera(float t) {
     Cam c;
-    float orbit = 0.55f + t * 0.14f;
-    float radius = 4.55f - 0.30f * sinf(t * 0.45f);
-    float height = 1.35f + 0.18f * sinf(t * 0.38f + 0.5f);
+    float u = sat(t / g_dur);                 // ۰ تا ۱ در طول کلیپ
+    float settle = easeInOutCubic(u);
+
+    // مدار: آرام شروع می‌شود، می‌گیرد، آرام تمام می‌شود
+    float orbit = 0.62f + 1.15f * settle;
+
+    // دالی-این ملایم (نزدیک شدن) + تنفس
+    float radius = 5.05f - 0.55f * easeOutCubic(u) - 0.10f * sinf(t * 0.55f);
+    float height = 1.62f - 0.30f * easeOutCubic(u) + 0.06f * sinf(t * 0.7f + 0.4f);
+
     c.eye = V(cosf(orbit) * radius, height, sinf(orbit) * radius);
-    v3 target = V(0, 0.08f, 0);
+    v3 target = V(0, 0.06f + 0.02f * sinf(t * 0.9f), 0);
     c.fwd = nrm(sub(target, c.eye));
-    c.right = nrm(crossv(c.fwd, V(0, 1, 0)));
-    c.up = crossv(c.right, c.fwd);
-    c.focus = len(sub(target, c.eye)) * 0.98f;
+
+    // رول خیلی ملایم برای حس دوربین سینمایی
+    float roll = 0.035f * sinf(u * 3.0f);
+    v3 r0 = nrm(crossv(c.fwd, V(0, 1, 0)));
+    v3 u0 = crossv(r0, c.fwd);
+    c.right = nrm(add(mul(r0, cosf(roll)), mul(u0, sinf(roll))));
+    c.up    = nrm(add(mul(r0, -sinf(roll)), mul(u0, cosf(roll))));
+
+    c.focus = len(sub(target, c.eye)) * 0.97f;
     return c;
 }
 
@@ -324,6 +354,7 @@ int main(int argc, char **argv) {
     float START = argc > 5 ? atof(argv[5]) : 0.0f;
     int SPP = argc > 6 ? atoi(argv[6]) : 6;
     int ONLY_STILL = argc > 7 ? atoi(argv[7]) : 0;
+    g_dur = DUR > 0 ? DUR : 1.0f;
 
     int total = ONLY_STILL ? 1 : (int)(DUR * FPS + 0.5f);
     float aspect = (float)W / (float)H;
@@ -374,6 +405,9 @@ int main(int argc, char **argv) {
 
         // tonemap + vignette + grain + gamma
         float vigStr = 0.42f;
+        float u = (DUR > 0.01f) ? (t / DUR) : 1.0f;
+        float clipFade = sat(t / 0.45f) * sat((1.0f - u) / 0.10f);
+        clipFade = 0.25f + 0.75f * clipFade * clipFade * (3.0f - 2.0f * clipFade);
         for (int y = 0; y < H; y++) {
             float ny = (float)y / H * 2.0f - 1.0f;
             for (int x = 0; x < W; x++) {
@@ -383,7 +417,7 @@ int main(int argc, char **argv) {
 
                 float grain = (hashf((uint32_t)(x + y*W + f*99991)) - 0.5f) * 0.016f;
                 for (int c = 0; c < 3; c++) {
-                    float v = buf[o+c] * vig + grain;
+                    float v = (buf[o+c] * vig + grain) * clipFade;
                     aces(&v);
                     v = powf(sat(v), 1.0f/2.2f);
                     out[o4+c] = (unsigned char)(sat(v) * 255.0f + 0.5f);
